@@ -52,7 +52,6 @@ ai-driver-safety = "driver_safety.cli:app"
 packages = ["driver_safety"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"driver_safety/assets" = "driver_safety/assets"
 "driver_safety/vision/assets" = "driver_safety/vision/assets"
 "driver_safety/web" = "driver_safety/web"
 
