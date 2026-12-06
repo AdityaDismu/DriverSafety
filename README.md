@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/assets/awarex-hero.jpg" alt="AWAREX — recorded driver monitoring sample analysis" width="100%">
-</p>
-
 <h1 align="center">AWAREX</h1>
 <p align="center"><strong>Driver Monitoring & Risk Awareness</strong><br>
 An experimental computer-vision project for monitoring driver attention and highlighting potentially unsafe behaviours.</p>
@@ -14,14 +10,24 @@ An experimental computer-vision project for monitoring driver attention and high
   <img alt="ONNX Runtime" src="https://img.shields.io/badge/Object%20detection-ONNX%20Runtime-005CED?logo=onnx&logoColor=white">
 </p>
 
+<p align="center">
+  <img src="docs/assets/awarex-hero.jpg" alt="AWAREX — recorded driver monitoring sample analysis" width="100%">
+</p>
+
 ## See AWAREX in action
 
-<p align="center">
-  <a href="docs/assets/awarex-demo.mp4">
-    <img src="docs/assets/awarex-demo-poster.jpg" alt="Click the annotated AWAREX video preview to play the sample" width="360">
-  </a>
-</p>
-<p align="center"><em>Click the preview to open the short annotated sample video.</em></p>
+<table>
+  <tr>
+    <th>Annotated video · auto-playing loop</th>
+    <th>Risk history · graph preview</th>
+  </tr>
+  <tr>
+    <td width="58%"><img src="docs/assets/awarex-demo-loop.gif" alt="Annotated AWAREX sample video playing in a loop" width="100%"></td>
+    <td width="42%"><img src="docs/assets/awarex-risk-history.png" alt="AWAREX risk history graph with LOW, MODERATE, HIGH, and CRITICAL zones" width="100%"></td>
+  </tr>
+</table>
+<p align="center"><em>The preview loops automatically (silent GIF). <a href="docs/assets/awarex-demo.mp4">Open the optimized MP4 video</a>.</em></p>
+<p><strong>Sample alignment:</strong> The supplied video is 6 seconds long, while the supplied risk-history screenshot shows a 17-second timeline. They are presented together to show the video and the risk-history feature; the graph is not claimed to be synchronized with this exact clip.</p>
 
 > **Project scope:** AWAREX is a prototype for demonstration and experimentation. It is not a certified vehicle safety system and must not be used as a substitute for attentive driving.
 
