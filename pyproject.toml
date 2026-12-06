@@ -21,6 +21,7 @@ dependencies = [
   "imageio>=2.34",
   "jinja2>=3.1.4",
   "numpy>=1.24",
+  "opencv-contrib-python-headless==4.12.0.88; platform_system == 'Linux'",
   "opencv-python>=4.8; platform_system != 'Linux'",
   "pydantic>=2.7",
   "pyyaml>=6.0",
