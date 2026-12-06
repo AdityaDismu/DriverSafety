@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from secrets import token_urlsafe
 from time import monotonic
 from urllib.parse import unquote
+from urllib.request import Request as UrlRequest, urlopen
 from uuid import uuid4
 
 import cv2
@@ -85,6 +88,46 @@ def _load_profile(name: str) -> DriverSafetyConfig:
     return config
 
 
+def _vercel_runtime() -> bool:
+    return os.environ.get("VERCEL") == "1"
+
+
+def _phone_store_configured() -> bool:
+    return bool(
+        os.environ.get("UPSTASH_REDIS_REST_URL")
+        and os.environ.get("UPSTASH_REDIS_REST_TOKEN")
+    )
+
+
+def _redis_command_sync(command: tuple[object, ...]) -> object:
+    url = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
+    token = os.environ["UPSTASH_REDIS_REST_TOKEN"]
+    request = UrlRequest(
+        url,
+        data=json.dumps(command, separators=(",", ":")).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=8) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    if result.get("error"):
+        raise RuntimeError(str(result["error"]))
+    return result.get("result")
+
+
+async def _redis_command(*command: object) -> object:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(executor, _redis_command_sync, command)
+
+
+def _phone_session_key(token: str) -> str:
+    return f"awarex:phone:{token}:session"
+
+
+def _phone_frame_key(token: str) -> str:
+    return f"awarex:phone:{token}:frame"
+
+
 def _enable_phone_detection(config: DriverSafetyConfig) -> None:
     """Ensure every interface profile includes the bundled phone detector."""
     config.object_detector.enabled = True
@@ -107,6 +150,11 @@ async def analysis_page() -> FileResponse:
 @app.get("/phone-camera", response_class=FileResponse)
 async def phone_camera_page() -> FileResponse:
     return FileResponse(WEB_ROOT / "phone-camera.html", media_type="text/html")
+
+
+@app.get("/api/deployment-info")
+async def deployment_info() -> dict[str, bool]:
+    return {"vercel": _vercel_runtime()}
 
 
 def _make_phone_session(token: str, profile: str) -> PhoneCameraSession:
@@ -195,28 +243,49 @@ async def create_phone_session(request: Request, profile: str = "default") -> di
             status_code=400,
             detail="Open AWAREX on the laptop using its network IP address before creating the phone QR code.",
         )
+    if _vercel_runtime() and not _phone_store_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Phone pairing needs the free shared session store. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in Vercel, then redeploy.",
+        )
     loop = asyncio.get_running_loop()
-    expired = [
-        key
-        for key, value in phone_sessions.items()
-        if monotonic() - value.created_at > PHONE_SESSION_TTL_SECONDS
-    ]
-    for key in expired:
-        old = phone_sessions.pop(key)
-        await _close_phone_session(old)
     token = token_urlsafe(24)
-    try:
-        session = await loop.run_in_executor(executor, _make_phone_session, token, profile)
-    except (HTTPException, FileNotFoundError, RuntimeError) as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        raise HTTPException(status_code=400, detail=detail) from exc
-    phone_sessions[token] = session
+    session: PhoneCameraSession | None = None
+    if _vercel_runtime():
+        try:
+            await _redis_command(
+                "SET",
+                _phone_session_key(token),
+                json.dumps({"profile": profile}),
+                "EX",
+                PHONE_SESSION_TTL_SECONDS,
+            )
+        except (OSError, RuntimeError, KeyError) as exc:
+            raise HTTPException(status_code=503, detail=f"Shared phone session store unavailable: {exc}") from exc
+    else:
+        expired = [
+            key
+            for key, value in phone_sessions.items()
+            if monotonic() - value.created_at > PHONE_SESSION_TTL_SECONDS
+        ]
+        for key in expired:
+            old = phone_sessions.pop(key)
+            await _close_phone_session(old)
+        try:
+            session = await loop.run_in_executor(executor, _make_phone_session, token, profile)
+        except (HTTPException, FileNotFoundError, RuntimeError) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            raise HTTPException(status_code=400, detail=detail) from exc
+        phone_sessions[token] = session
     phone_url = f"{request.url.scheme}://{host}/phone-camera?token={token}"
     try:
         import qrcode
     except ImportError as exc:
-        phone_sessions.pop(token, None)
-        await loop.run_in_executor(executor, session.close)
+        if session is not None:
+            phone_sessions.pop(token, None)
+            await loop.run_in_executor(executor, session.close)
+        elif _vercel_runtime():
+            await _redis_command("DEL", _phone_session_key(token))
         raise HTTPException(
             status_code=503,
             detail="QR support is missing. Reinstall the project with its web extra, then try again.",
@@ -247,6 +316,9 @@ async def create_phone_session(request: Request, profile: str = "default") -> di
 
 @app.delete("/api/phone-session/{token}")
 async def delete_phone_session(token: str) -> dict[str, str]:
+    if _vercel_runtime() and _phone_store_configured():
+        await _redis_command("DEL", _phone_session_key(token), _phone_frame_key(token))
+        return {"status": "closed"}
     session = phone_sessions.pop(token, None)
     if session is not None:
         await _close_phone_session(session)
@@ -255,6 +327,9 @@ async def delete_phone_session(token: str) -> dict[str, str]:
 
 @app.websocket("/ws/phone-camera/{token}")
 async def phone_camera_sender(websocket: WebSocket, token: str) -> None:
+    if _vercel_runtime():
+        await _phone_camera_sender_vercel(websocket, token)
+        return
     session = phone_sessions.get(token)
     if session is None:
         await websocket.close(code=4404)
@@ -326,8 +401,94 @@ async def phone_camera_sender(websocket: WebSocket, token: str) -> None:
         session.viewer_queue.put_nowait(({"phone_disconnected": True}, None))
 
 
+async def _phone_camera_sender_vercel(websocket: WebSocket, token: str) -> None:
+    if not _phone_store_configured():
+        await websocket.close(code=1011, reason="Phone session store is not configured")
+        return
+    try:
+        session_data = await _redis_command("GET", _phone_session_key(token))
+    except (OSError, RuntimeError, KeyError):
+        await websocket.close(code=1011, reason="Phone session store is unavailable")
+        return
+    if not isinstance(session_data, str):
+        await websocket.close(code=4404)
+        return
+    try:
+        profile = json.loads(session_data).get("profile", "default")
+        loop = asyncio.get_running_loop()
+        session = await loop.run_in_executor(executor, _make_phone_session, token, profile)
+    except (HTTPException, FileNotFoundError, RuntimeError, ValueError) as exc:
+        await websocket.close(code=1011, reason=str(exc)[:120])
+        return
+
+    await websocket.accept()
+    await websocket.send_json({"ready": True})
+    frame_queue: asyncio.Queue[tuple[bytes, float, int] | None] = asyncio.Queue(maxsize=1)
+
+    async def process_latest_frames() -> None:
+        while True:
+            item = await frame_queue.get()
+            if item is None:
+                return
+            encoded, timestamp, index = item
+            try:
+                result = await loop.run_in_executor(
+                    executor, _phone_frame, session, encoded, timestamp, index
+                )
+                if result is None or index % 3:
+                    continue
+                metadata, image_bytes = result
+                frame_value = json.dumps(
+                    {
+                        "index": index,
+                        "metadata": metadata,
+                        "image": base64.b64encode(image_bytes).decode("ascii"),
+                    },
+                    separators=(",", ":"),
+                )
+                await _redis_command(
+                    "SET", _phone_frame_key(token), frame_value, "EX", 30
+                )
+            except (cv2.error, RuntimeError, ValueError, OSError):
+                continue
+
+    processor = asyncio.create_task(process_latest_frames())
+    started = monotonic()
+    index = 0
+    try:
+        while True:
+            encoded = await websocket.receive_bytes()
+            if len(encoded) > MAX_PHONE_FRAME_BYTES:
+                continue
+            if frame_queue.full():
+                try:
+                    frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            frame_queue.put_nowait((encoded, monotonic() - started, index))
+            index += 1
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        if frame_queue.full():
+            try:
+                frame_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        frame_queue.put_nowait(None)
+        await processor
+        await loop.run_in_executor(executor, session.close)
+        try:
+            await _redis_command("DEL", _phone_session_key(token), _phone_frame_key(token))
+        except (OSError, RuntimeError, KeyError):
+            pass
+
+
 @app.websocket("/ws/phone-view/{token}")
 async def phone_camera_viewer(websocket: WebSocket, token: str) -> None:
+    if _vercel_runtime():
+        await _phone_camera_viewer_vercel(websocket, token)
+        return
     session = phone_sessions.get(token)
     if session is None:
         await websocket.close(code=4404)
@@ -347,6 +508,42 @@ async def phone_camera_viewer(websocket: WebSocket, token: str) -> None:
     finally:
         if session.viewer is websocket:
             session.viewer = None
+
+
+async def _phone_camera_viewer_vercel(websocket: WebSocket, token: str) -> None:
+    if not _phone_store_configured():
+        await websocket.close(code=1011, reason="Phone session store is not configured")
+        return
+    try:
+        if not await _redis_command("GET", _phone_session_key(token)):
+            await websocket.close(code=4404)
+            return
+    except (OSError, RuntimeError, KeyError):
+        await websocket.close(code=1011, reason="Phone session store is unavailable")
+        return
+    await websocket.accept()
+    last_index = -1
+    last_session_check = monotonic()
+    try:
+        await websocket.send_json({"waiting": True})
+        while True:
+            raw = await _redis_command("GET", _phone_frame_key(token))
+            if isinstance(raw, str):
+                packet = json.loads(raw)
+                index = int(packet.get("index", -1))
+                if index > last_index:
+                    last_index = index
+                    if packet.get("metadata") is not None:
+                        await websocket.send_json(packet["metadata"])
+                    await websocket.send_bytes(base64.b64decode(packet["image"]))
+            now = monotonic()
+            if now - last_session_check >= 2.0:
+                last_session_check = now
+                if not await _redis_command("GET", _phone_session_key(token)):
+                    break
+            await asyncio.sleep(0.1)
+    except (WebSocketDisconnect, RuntimeError, OSError, ValueError, json.JSONDecodeError):
+        pass
 
 
 @app.post("/api/analyze")
@@ -391,6 +588,96 @@ async def analyze_upload(request: Request, profile: str = "default") -> dict[str
         }
     finally:
         upload_path.unlink(missing_ok=True)
+
+
+@app.websocket("/ws/analyze-video")
+async def analyze_video_socket(websocket: WebSocket, profile: str = "default") -> None:
+    """Receive a video in WebSocket chunks to avoid serverless HTTP upload limits."""
+    await websocket.accept()
+    output_dir: Path | None = None
+    try:
+        metadata = json.loads(await websocket.receive_text())
+        filename = unquote(str(metadata.get("filename", "video.mp4")))
+        suffix = Path(filename).suffix.lower()
+        if suffix not in VIDEO_SUFFIXES:
+            await websocket.send_json({"type": "error", "message": "Choose a supported video file."})
+            return
+        if profile not in CONFIG_PROFILES:
+            await websocket.send_json({"type": "error", "message": "Unknown analysis profile."})
+            return
+
+        run_id = uuid4().hex[:12]
+        output_dir = RUNS_ROOT / "web" / run_id
+        output_dir.mkdir(parents=True, exist_ok=False)
+        upload_path = output_dir / f"input{suffix}"
+        total_bytes = 0
+        with upload_path.open("wb") as destination:
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                if message.get("text"):
+                    control = json.loads(message["text"])
+                    if control.get("type") == "upload_complete":
+                        break
+                    continue
+                chunk = message.get("bytes")
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    await websocket.send_json({"type": "error", "message": "Video uploads are limited to 1 GB."})
+                    return
+                destination.write(chunk)
+        if total_bytes == 0:
+            await websocket.send_json({"type": "error", "message": "The uploaded video is empty."})
+            return
+
+        config = _load_profile(profile)
+        _enable_phone_detection(config)
+        loop = asyncio.get_running_loop()
+        artifacts = await loop.run_in_executor(executor, analyze_video, upload_path, output_dir, config)
+        summary = json.loads(Path(artifacts["summary"]).read_text(encoding="utf-8"))
+        events = json.loads(Path(artifacts["events"]).read_text(encoding="utf-8"))
+        file_specs = []
+        for key, mime in (
+            ("annotated_video", "video/mp4"),
+            ("html", "text/html; charset=utf-8"),
+            ("csv", "text/csv; charset=utf-8"),
+            ("events", "application/json"),
+        ):
+            path = artifacts.get(key)
+            if path is not None and Path(path).is_file():
+                file_specs.append({"name": key, "filename": Path(path).name, "mime": mime, "size": Path(path).stat().st_size})
+
+        await websocket.send_json(
+            {
+                "type": "analysis_result",
+                "run_id": run_id,
+                "summary": summary,
+                "events": events,
+            }
+        )
+        for spec in file_specs:
+            path = Path(artifacts[spec["name"]])
+            await websocket.send_json(
+                {"type": "file_start", "name": spec["name"], "mime": spec["mime"]}
+            )
+            with path.open("rb") as source:
+                while chunk := source.read(512 * 1024):
+                    await websocket.send_bytes(chunk)
+            await websocket.send_json({"type": "file_end", "name": spec["name"]})
+        await websocket.send_json({"type": "analysis_complete"})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        try:
+            await websocket.send_json({"type": "error", "message": str(exc)})
+        except RuntimeError:
+            pass
+    finally:
+        if output_dir is not None:
+            await asyncio.get_running_loop().run_in_executor(executor, shutil.rmtree, output_dir, True)
 
 
 @app.post("/api/ai-analysis")
@@ -498,3 +785,44 @@ async def websocket_webcam(
         await loop.run_in_executor(executor, source.close)
         if background_detector is not None:
             await loop.run_in_executor(executor, background_detector.close)
+
+
+@app.websocket("/ws/browser-camera")
+async def websocket_browser_camera(websocket: WebSocket, profile: str = "default") -> None:
+    """Analyze JPEG frames captured by the visiting browser (cloud deployment path)."""
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    session: PhoneCameraSession | None = None
+    try:
+        if profile not in CONFIG_PROFILES:
+            raise ValueError("Unknown configuration profile.")
+        session = await loop.run_in_executor(
+            executor, _make_phone_session, f"browser-{uuid4().hex}", profile
+        )
+        await websocket.send_json({"ready": True})
+        started = monotonic()
+        while True:
+            encoded = await websocket.receive_bytes()
+            if len(encoded) > MAX_PHONE_FRAME_BYTES:
+                continue
+            index = session.frame_index
+            session.frame_index += 1
+            result = await loop.run_in_executor(
+                executor, _phone_frame, session, encoded, monotonic() - started, index
+            )
+            if result is None:
+                continue
+            metadata, image_bytes = result
+            if metadata is not None:
+                await websocket.send_json(metadata)
+            await websocket.send_bytes(image_bytes)
+    except WebSocketDisconnect:
+        pass
+    except (HTTPException, FileNotFoundError, RuntimeError, ValueError, cv2.error) as exc:
+        try:
+            await websocket.send_json({"error": str(exc)})
+        except RuntimeError:
+            pass
+    finally:
+        if session is not None:
+            await loop.run_in_executor(executor, session.close)

@@ -112,7 +112,7 @@ If PowerShell blocks environment activation, open a PowerShell terminal where sc
 
 ### 3. Prepare the model files
 
-Model weights are intentionally not included in this repository. The runtime configuration refers to local files under `models/`; install/setup scripts in the repository describe how they were prepared. Review those scripts and the configuration, then obtain or export the required files manually before starting detection. **Do not run a model setup/download script unless you intend to fetch those resources.** The default configuration expects `models/yolo11s.onnx` and `models/driver-objects.labels`; the phone demo profile refers to `models/driver-objects.onnx` and the labels file. Face landmark processing also needs `models/face_landmarker.task`. A missing model can prevent the corresponding detector from initializing.
+The model files used for inference are included in the repository under `models/`: `face_landmarker.task`, `yolo11s.onnx`, `driver-objects.onnx`, and `driver-objects.labels`. The training checkpoint `yolo11s.pt` is not needed for inference and remains excluded. The default profile uses `yolo11s.onnx`; the phone-demo profile uses `driver-objects.onnx`; face landmark processing uses `face_landmarker.task`. Keep all four inference files in the GitHub commit so hosted deployments can load the detectors.
 
 ### 4. Start the web application
 
@@ -152,7 +152,7 @@ For phone-camera pairing, follow [Phone camera setup](docs/PHONE_CAMERA_SETUP.md
 - **Phone detection:** an ONNX model and its labels are read from paths set in YAML. The expected filename depends on the selected profile, as described above.
 - **Alerts:** pre-generated alert audio belongs in the repository's `audio/` directory; the alert manager selects messages based on detected state and severity.
 - **Gemini:** configure `GEMINI_API_KEY` in a local environment file only if you want optional AI analysis. Keep secrets out of Git. Without a valid key/network access, local monitoring and immediate alerts should remain separate from Gemini; the report request can fail independently.
-- **Network:** only the optional Gemini report needs an external AI service. Phone pairing needs local Wi-Fi and HTTPS. Local inference uses model files on the computer.
+- **Network:** local inference uses the bundled model files. Optional Gemini reports require an API key and internet access. Hosted phone-camera pairing uses the configured shared Upstash store; local phone pairing needs the laptop and phone on the same Wi-Fi and a trusted HTTPS certificate.
 
 ## Repository map
 
@@ -165,7 +165,7 @@ driver_safety/       Python application package
   io/                Video, overlay, and report output helpers
   web/               Browser interface and phone-camera page
 configs/             YAML profiles and runtime settings
-models/              Local model files (not committed)
+models/              Bundled inference models and labels (included in the public repo)
 audio/               Pre-generated alert audio
 data/input/          Your source clips (local/ignored data)
 runs/                Analysis outputs (local/ignored data)

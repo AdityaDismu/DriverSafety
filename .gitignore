@@ -21,7 +21,14 @@ dist/
 # JavaScript dependencies and generated project data.
 node_modules/
 data/
-models/
+/models/
+!/models/
+/models/*
+!/models/face_landmarker.task
+!/models/yolo11s.onnx
+!/models/driver-objects.onnx
+!/models/driver-objects.labels
+/legacy/models/
 runs/
 reports/
 *.log
