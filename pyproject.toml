@@ -21,11 +21,11 @@ dependencies = [
   "fastapi>=0.110",
   "imageio>=2.34",
   "jinja2>=3.1.4",
-  "mediapipe>=0.10.30",
+  "mediapipe==0.10.21",
   "numpy>=1.24",
   "onnxruntime>=1.18",
-  "opencv-contrib-python-headless==4.12.0.88; platform_system == 'Linux'",
-  "opencv-python>=4.8; platform_system != 'Linux'",
+  "opencv-contrib-python-headless==4.11.0.86; platform_system == 'Linux'",
+  "opencv-contrib-python==4.11.0.86; platform_system != 'Linux'",
   "pydantic>=2.7",
   "pyyaml>=6.0",
   "qrcode>=8.0",
@@ -35,12 +35,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vision = ["mediapipe>=0.10.30"]
+vision = ["mediapipe==0.10.21"]
 onnx = ["onnxruntime>=1.18"]
 web = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "qrcode>=8.0"]
 dev = ["mypy>=1.10", "pytest>=8.2", "pytest-cov>=5.0", "ruff>=0.5"]
 all = [
-  "mediapipe>=0.10.30",
+  "mediapipe==0.10.21",
   "onnxruntime>=1.18",
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
@@ -60,8 +60,8 @@ packages = ["driver_safety"]
 [tool.uv]
 override-dependencies = [
   { package = { name = "mediapipe" }, dependencies = [
-    "opencv-contrib-python-headless==4.12.0.88; platform_system == 'Linux'",
-    "opencv-contrib-python>=4.8; platform_system != 'Linux'",
+    "opencv-contrib-python-headless==4.11.0.86; platform_system == 'Linux'",
+    "opencv-contrib-python==4.11.0.86; platform_system != 'Linux'",
   ] },
 ]
 

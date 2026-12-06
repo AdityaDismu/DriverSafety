@@ -90,7 +90,7 @@ class MediaPipeFaceLandmarker:
             from mediapipe.tasks.python import vision
         except Exception as exc:  # pragma: no cover - optional dependency
             raise ModelNotAvailableError(
-                "MediaPipe is not installed. Install with `pip install ai-driver-safety[vision]`."
+                f"MediaPipe could not load its native runtime: {exc}"
             ) from exc
 
         self._mp = mp
@@ -100,7 +100,12 @@ class MediaPipeFaceLandmarker:
             num_faces=1,
             output_face_blendshapes=True,
         )
-        self._detector = vision.FaceLandmarker.create_from_options(options)
+        try:
+            self._detector = vision.FaceLandmarker.create_from_options(options)
+        except Exception as exc:
+            raise ModelNotAvailableError(
+                f"MediaPipe face detector initialization failed: {exc}"
+            ) from exc
 
     def detect(self, packet: FramePacket) -> list[FaceObservation]:
         rgb = cv2.cvtColor(packet.frame, cv2.COLOR_BGR2RGB)
