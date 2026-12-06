@@ -1,96 +1,178 @@
-# AI Driver Safety
+<p align="center">
+  <img src="docs/assets/awarex-hero.jpg" alt="AWAREX — recorded driver monitoring sample analysis" width="100%">
+</p>
 
-A local Python driver-monitoring application for recorded video, a connected webcam, and an optional browser dashboard. It estimates eye closure, yawning, distraction, phone use, and drowsiness, then combines those signals into a smoothed 0–100 driver risk indicator with LOW, MODERATE, HIGH, and CRITICAL levels. Analysis runs can export an annotated MP4, event JSON, summary JSON, CSV, and HTML report.
+<h1 align="center">AWAREX</h1>
+<p align="center"><strong>Driver Monitoring & Risk Awareness</strong><br>
+An experimental computer-vision project for monitoring driver attention and highlighting potentially unsafe behaviours.</p>
 
-This is research and demo software, not certified automotive safety software.
+<p align="center">
+  <img alt="Python 3.10–3.12" src="https://img.shields.io/badge/Python-3.10--3.12-3776AB?logo=python&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white">
+  <img alt="OpenCV" src="https://img.shields.io/badge/Vision-OpenCV-5C3EE8?logo=opencv&logoColor=white">
+  <img alt="MediaPipe" src="https://img.shields.io/badge/Face%20landmarks-MediaPipe-4285F4?logo=google&logoColor=white">
+  <img alt="ONNX Runtime" src="https://img.shields.io/badge/Object%20detection-ONNX%20Runtime-005CED?logo=onnx&logoColor=white">
+</p>
 
-## Project layout
+## See AWAREX in action
 
-```text
-driver_safety/       Application package
-  core/              Event models, smoothing, alerts, and risk scoring
-  io/                Video and webcam inputs, annotated video overlay
-  reporting/          Run recording and report exports
-  runtime/            Video-analysis and webcam loops
-  vision/             Face landmarks, object detection, frame pipeline
-    assets/           Haar XML files used by the fallback detector
-configs/              YAML runtime profiles
-data/input/            Local input videos (kept out of version control)
-models/                Optional local inference model files (kept out of version control)
-scripts/               Explicit model and demo-asset utilities
-tests/                 Automated tests
-legacy/                Earlier standalone experiments and their resources
-runs/                  Generated analysis results (kept out of version control)
+<p align="center">
+  <a href="docs/assets/awarex-demo.mp4">
+    <img src="docs/assets/awarex-demo-poster.jpg" alt="Click the annotated AWAREX video preview to play the sample" width="360">
+  </a>
+</p>
+<p align="center"><em>Click the preview to open the short annotated sample video.</em></p>
+
+> **Project scope:** AWAREX is a prototype for demonstration and experimentation. It is not a certified vehicle safety system and must not be used as a substitute for attentive driving.
+
+## What it does
+
+AWAREX analyzes a recorded clip, a webcam, or a phone camera paired with the laptop. It combines visual cues into a time-smoothed driver risk score, displays the contributing signals, and can issue escalating alerts. Recorded sessions can produce annotated video and session reports. Gemini analysis is an optional, explicit post-session action.
+
+- Monitors eye closure, yawning, distraction, drowsiness, and phone use.
+- Combines detections into a 0–100 score and LOW, MODERATE, HIGH, or CRITICAL level.
+- Shows a changing risk history and the events that contributed to it.
+- Uses visual, spoken, and alarm warnings based on severity, with cooldown behavior.
+- Supports recorded video, a laptop webcam, and a phone browser camera connected over the local network.
+- Can request a Gemini-written session analysis from structured session data after monitoring is complete.
+
+## System architecture
+
+```mermaid
+flowchart TD
+    V[Recorded video] --> IN[FastAPI session and frame input]
+    W[Laptop webcam] --> IN
+    P[Phone browser camera<br/>HTTPS + WebSocket] --> IN
+    IN --> F[Frame handling and preprocessing]
+    F --> FM[MediaPipe face landmarks]
+    F --> OD[ONNX phone object detector]
+    FM --> SIG[Eye closure · yawning · distraction · drowsiness]
+    OD --> SIG
+    SIG --> TEMP[Temporal state and behavior durations]
+    TEMP --> RISK[Driver risk engine<br/>score 0–100]
+    RISK --> LEVEL[LOW · MODERATE · HIGH · CRITICAL]
+    LEVEL --> UI[Browser dashboard<br/>video · indicators · risk history]
+    LEVEL --> ALERT[Adaptive audio and visual alerts]
+    IN --> REC[Recorded video output and session artifacts]
+    TEMP --> JSON[Structured session summary]
+    RISK --> JSON
+    JSON -->|Optional user request| GEM[Gemini API analysis]
+    GEM --> REPORT[Readable safety analysis]
 ```
 
-The old standalone experiments remain under `legacy/`; the current application code is under `driver_safety/`.
+## How a monitoring session works
 
-## Requirements
+1. **Choose a source.** The dashboard can receive a video file, the computer's webcam, or a phone camera. Phone pairing uses a QR code and requires HTTPS because mobile browsers restrict camera access on ordinary network HTTP pages.
+2. **Process frames.** OpenCV handles video and frame operations. MediaPipe face landmarks provide facial measurements. The ONNX detector checks frames for phone use.
+3. **Interpret behavior over time.** Detection signals are tracked across frames so the system can consider duration and combinations of behaviors instead of treating every single detection as an emergency.
+4. **Show risk and respond.** The risk score, level, factors, and history appear in the interface. The alert manager selects visual, voice, or alarm output and applies cooldown/recovery behavior.
+5. **Review the session.** Video analysis writes artifacts to the selected output folder. For an optional Gemini report, the app sends structured session metrics and event history after the user requests analysis; Gemini is not on the live detection path.
 
-- Windows, macOS, or Linux
-- Python 3.10, 3.11, or 3.12
-- A webcam for live monitoring, or a readable video file for offline analysis
+## Technology
 
-The `models/` directory is optional for installation but the configured MediaPipe and ONNX model files are needed for those detection paths. Haar face detection is the fallback when the MediaPipe model cannot be opened; its approximate landmarks do not provide reliable eye-closure or yawning measurements. Phone detection requires the ONNX Runtime package and a compatible ONNX model plus labels file.
+| Area | Technology | Role |
+|---|---|---|
+| Application and computer vision | Python, OpenCV, MediaPipe | Reads frames and derives face/eye/mouth signals |
+| Phone detection | ONNX Runtime | Runs the local phone object detector |
+| Web server | FastAPI, Uvicorn, WebSockets | Serves the dashboard and live camera streams |
+| Browser interface | HTML, CSS, JavaScript | Camera selection, annotated stream, risk panels and session actions |
+| Command line | Typer | Starts the server and runs recorded-video analysis |
+| Configuration | YAML | Runtime, detector, and alert settings |
+| Optional AI report | Gemini API | Summarizes structured completed-session data when requested |
 
-## Install on Windows
+Python support is declared as `>=3.10,<3.13` in `pyproject.toml`. Use Python 3.12 on Windows for the instructions below. The optional dependency group named `all` includes the app's optional runtime features.
 
-Open PowerShell in this project directory (`ai-driver-safety`) and run:
+## Run on Windows
+
+These commands are for PowerShell in the project root. They install Python packages; model files are a separate requirement described below.
+
+### 1. Install the prerequisites
+
+- Install 64-bit Python 3.12 and ensure the Python launcher (`py`) is available.
+- Install Git only if you are cloning the repository.
+- Use VS Code's integrated **PowerShell** terminal, or open PowerShell separately.
+
+### 2. Create the environment and install Python dependencies
 
 ```powershell
-python --version
-python -m venv .venv
+cd C:\path\to\ai-driver-safety
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -e ".[all]"
 ```
 
-The `all` extra includes development tools, MediaPipe, ONNX Runtime, FastAPI, and Uvicorn. These commands install packages only; the project does not automatically download model files.
+If PowerShell blocks environment activation, open a PowerShell terminal where script activation is permitted, or run the environment's Python directly as `python` at `\.venv\Scripts\python.exe` (for example, `\.venv\Scripts\python.exe -m pip install -e ".[all]"`).
 
-## Analyze a video
+### 3. Prepare the model files
 
-```powershell
-ai-driver-safety analyze --video data\input\vid2.mp4 --config configs\default.yaml --out runs\vid2
-```
+Model weights are intentionally not included in this repository. The runtime configuration refers to local files under `models/`; install/setup scripts in the repository describe how they were prepared. Review those scripts and the configuration, then obtain or export the required files manually before starting detection. **Do not run a model setup/download script unless you intend to fetch those resources.** The default configuration expects `models/yolo11s.onnx` and `models/driver-objects.labels`; the phone demo profile refers to `models/driver-objects.onnx` and the labels file. Face landmark processing also needs `models/face_landmarker.task`. A missing model can prevent the corresponding detector from initializing.
 
-Outputs are written to `runs\vid2`. Open `runs\vid2\report.html` in a browser to view the report.
-
-## Monitor a webcam
-
-```powershell
-ai-driver-safety run --source webcam --config configs\default.yaml
-```
-
-The live annotated view opens in an OpenCV window. Press **Q** to stop.
-The siren loops if yawning or looking away remains detected for six seconds, and stops when that condition clears. Change `runtime.alarm_delay_seconds` in the selected YAML profile to adjust the delay.
-
-## Use the browser application
+### 4. Start the web application
 
 ```powershell
 ai-driver-safety serve --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000>. The landing page opens a workspace with two modes: upload video for analysis and reports, or start the live webcam. Choose a detection profile in the workspace. Live mode starts with phone detection off for a smoother feed; enable it when needed, with some added processing time. Adaptive sound and voice alerts can be muted while visual warnings remain active. Webcam images and video uploads are processed locally; uploaded source clips are removed after analysis.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Keep the server terminal open while using the dashboard. If the command is not found after installation, confirm `.venv` is active and use:
 
-## Optional Gemini safety analysis
+```powershell
+python -m driver_safety.cli serve --host 127.0.0.1 --port 8000
+```
 
-After recorded analysis completes or a live webcam session ends, the dashboard can send a compact JSON summary to Gemini for a session-specific safety analysis. The request includes risk samples, level changes, detection counts, event timestamps, and overlapping behaviours. It does not include the video, webcam frames, facial landmarks, or source file path. Gemini requires an internet connection; the key stays on the local Python server.
+### Analyze a recorded video from the CLI
 
-Copy `.env.example` to `.env`, replace `GEMINI_API_KEY` with your key, then restart the web server. The optional `GEMINI_MODEL` setting defaults to `gemini-3.8-flash`. The Gemini request uses Python's standard library, so it does not add a package installation requirement. If no key is configured, camera and video analysis still work and the dashboard explains how to configure Gemini.
+Put a clip somewhere convenient (for example, `data\input\drive.mp4`) and run:
 
-## Configuration and detector models
+```powershell
+ai-driver-safety analyze --video "data\input\drive.mp4" --config "configs\default.yaml" --out "runs\drive-analysis"
+```
 
-- `configs/default.yaml` is used by default.
-- `configs/edge-cpu.yaml`, `configs/night-driving.yaml`, and `configs/phone-demo.yaml` are alternate profiles.
-- The face model path is configured as `models/face_landmarker.task`.
-- The default phone detector uses `models/yolo11s.onnx` and `models/driver-objects.labels`.
-- The optional download/export utility is `scripts/download_models.py`. It is not needed when the required local model files are already present.
+The output directory is created as needed and contains the artifacts configured by the application, such as annotated video and session/report data.
 
-## CLI commands
+### Live webcam and phone camera
 
-- `ai-driver-safety analyze` processes a video and writes reports.
-- `ai-driver-safety run` shows real-time webcam monitoring.
-- `ai-driver-safety serve` starts the browser-based webcam dashboard.
-- `ai-driver-safety report` regenerates HTML and CSV exports from an existing run folder.
+The dashboard's live mode uses the server and browser interface above. The CLI also exposes a direct webcam mode:
 
-Use this project for research and demonstrations only; do not rely on it as the sole safety layer in a vehicle.
+```powershell
+ai-driver-safety run --source webcam --config "configs\default.yaml"
+```
+
+For phone-camera pairing, follow [Phone camera setup](docs/PHONE_CAMERA_SETUP.md). It requires the laptop and phone on the same Wi-Fi network, a certificate trusted by the phone, and an HTTPS server address reachable from the phone. `localhost` is only the laptop itself; use the laptop's Wi-Fi IPv4 address on the phone.
+
+## Models, audio, and optional Gemini setup
+
+- **Face landmarks:** `models/face_landmarker.task` is the local MediaPipe face-landmarker model referenced by the application.
+- **Phone detection:** an ONNX model and its labels are read from paths set in YAML. The expected filename depends on the selected profile, as described above.
+- **Alerts:** pre-generated alert audio belongs in the repository's `audio/` directory; the alert manager selects messages based on detected state and severity.
+- **Gemini:** configure `GEMINI_API_KEY` in a local environment file only if you want optional AI analysis. Keep secrets out of Git. Without a valid key/network access, local monitoring and immediate alerts should remain separate from Gemini; the report request can fail independently.
+- **Network:** only the optional Gemini report needs an external AI service. Phone pairing needs local Wi-Fi and HTTPS. Local inference uses model files on the computer.
+
+## Repository map
+
+```text
+driver_safety/       Python application package
+  cli.py             CLI entry points
+  server.py          FastAPI routes, live sessions, and WebSocket endpoints
+  runtime/           Video/webcam session orchestration
+  vision/            Face and object detection plus behavior/risk logic
+  io/                Video, overlay, and report output helpers
+  web/               Browser interface and phone-camera page
+configs/             YAML profiles and runtime settings
+models/              Local model files (not committed)
+audio/               Pre-generated alert audio
+data/input/          Your source clips (local/ignored data)
+runs/                Analysis outputs (local/ignored data)
+scripts/             Model/resource preparation utilities; inspect before use
+docs/                Setup notes, project guide, and README media
+legacy/              Archived/older implementation material
+```
+
+Useful references: [Phone camera setup](docs/PHONE_CAMERA_SETUP.md) · [Driver safety guide](docs/DRIVER_SAFETY_JUDGE_GUIDE.md) · [Project configuration](pyproject.toml) · [Default settings](configs/default.yaml)
+
+## Notes and limitations
+
+- Camera placement, lighting, occlusion, device performance, and model quality affect detection results.
+- A detected behavior is an estimate from visual signals, not a medical diagnosis or proof of intent.
+- Risk and alert thresholds are engineering choices and should be evaluated carefully before any real-world use.
+- The sample hero art is illustrative; the clickable demo is an annotated sample output, not a benchmark or guarantee of detection accuracy.

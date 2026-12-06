@@ -149,6 +149,10 @@ class DriverSafetyPipeline:
                 display_objects.append(best_phone)
 
         signals = self.smoother.update(raw_signals)
+        # Phone confidence is already confidence-filtered, persistence-gated, and
+        # held briefly by the object detector path. Avoid adding another five-frame
+        # ramp before the phone meter and fused risk can react.
+        signals["phone_use"] = raw_signals["phone_use"]
         risk_score = self.scorer.score(signals)
         risk_assessment = self.driver_risk_engine.update(packet.timestamp, signals)
         state = self.scorer.state_from_events(events, risk_score)

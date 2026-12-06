@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f1">
+  <title>AWAREX | Phone camera</title>
+  <style>
+    *{box-sizing:border-box}.hidden{display:none!important}body{margin:0;min-height:100vh;background:#f5f7f1;color:#26382c;font:15px/1.55 "Segoe UI",Arial,sans-serif}.shell{width:min(720px,calc(100% - 32px));margin:auto}.top{height:68px;display:flex;align-items:center;border-bottom:1px solid #dce5da;font-weight:750;letter-spacing:.09em}.mark{display:grid;place-items:center;width:34px;height:34px;margin-right:10px;border:1px solid #bfd1b7;border-radius:11px;color:#527958;background:#fff}.card{margin:28px 0;padding:22px;background:#fff;border:1px solid #dce5da;border-radius:18px;box-shadow:0 12px 32px #30462a0a}.eyebrow{font:10px Consolas,monospace;color:#527958;letter-spacing:.14em;text-transform:uppercase}h1{font-size:26px;letter-spacing:-.04em;margin:7px 0 5px}p{color:#66766b;font-size:13px;margin:7px 0 14px}.preview{width:100%;max-height:62vh;display:block;object-fit:contain;background:#e8eee5;border-radius:13px}.status{min-height:22px;font-size:12px;color:#66766b;margin-top:12px}.status.error{color:#a34f41}.actions{display:flex;gap:9px;margin-top:13px}.button{border:0;border-radius:99px;padding:12px 17px;background:#d6ed7d;color:#29391f;font-weight:700}.button.secondary{background:#f4f7f1;border:1px solid #d5e0d2;color:#334636}.button:disabled{opacity:.55}.notice{padding:12px 13px;border-radius:12px;background:#f3f7ee;border:1px solid #e2eadc;color:#526557;font-size:12px}.footer{font-size:10px;color:#788579;padding:0 0 24px}@media(max-width:500px){.card{padding:16px;margin:19px 0}h1{font-size:23px}}
+  </style>
+</head>
+<body>
+  <header class="top shell"><span class="mark">A</span>AWAREX <span style="margin-left:9px;color:#68776a;font-weight:500;letter-spacing:0">Phone camera</span></header>
+  <main class="shell">
+    <section class="card">
+      <div class="eyebrow">Paired with laptop</div>
+      <h1>Connect your camera</h1>
+      <p>Keep this page open while AWAREX analyzes the camera feed on your laptop. Only video is requested; this page does not request microphone access.</p>
+      <div id="secureNotice" class="notice hidden">Camera access needs a secure HTTPS connection. Reopen this page from the QR code shown by AWAREX on the laptop.</div>
+      <video id="preview" class="preview" autoplay muted playsinline></video>
+      <div id="status" class="status" role="status" aria-live="polite">Ready to connect.</div>
+      <div class="actions"><button id="start" class="button" type="button">Start phone camera</button><button id="stop" class="button secondary" type="button" disabled>Stop camera</button></div>
+    </section>
+    <p class="footer">Keep the phone steady, in landscape orientation, and close to eye level. The laptop remains the analysis display.</p>
+  </main>
+  <script>
+    const params=new URLSearchParams(location.search),token=params.get('token'),video=document.querySelector('#preview'),statusEl=document.querySelector('#status'),startButton=document.querySelector('#start'),stopButton=document.querySelector('#stop');
+    let stream=null,socket=null,canvas=document.createElement('canvas'),context=canvas.getContext('2d',{alpha:false}),busy=false,lastSentAt=0;
+    function setStatus(text,error=false){statusEl.textContent=text;statusEl.classList.toggle('error',error)}
+    function stop(){busy=false;if(socket){socket.close();socket=null}if(stream){stream.getTracks().forEach(track=>track.stop());stream=null}video.srcObject=null;startButton.disabled=false;stopButton.disabled=true;setStatus('Camera stopped. The laptop session remains open until it is closed there.')}
+    async function connect(){if(!token){setStatus('This pairing link is incomplete. Create a new phone QR code from AWAREX on the laptop.',true);startButton.disabled=true;return}if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){document.querySelector('#secureNotice').classList.remove('hidden');setStatus('A secure HTTPS page is required before the phone browser can open its camera.',true);return}startButton.disabled=true;setStatus('Requesting camera permission…');try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30,max:30}},audio:false});video.srcObject=stream;await video.play();socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws/phone-camera/${encodeURIComponent(token)}`);socket.binaryType='arraybuffer';socket.onopen=()=>{stopButton.disabled=false;setStatus('Connected. Sending camera frames to AWAREX on the laptop…');sendFrame()};socket.onmessage=event=>{if(typeof event.data==='string'){try{const message=JSON.parse(event.data);if(message.error)setStatus(message.error,true)}catch{}}};socket.onerror=()=>setStatus('Could not connect to the laptop. Check that both devices are on the same network.',true);socket.onclose=()=>{busy=false;if(stream){stream.getTracks().forEach(track=>track.stop());stream=null}video.srcObject=null;startButton.disabled=false;stopButton.disabled=true;if(!statusEl.classList.contains('error'))setStatus('Connection closed. Start again from a fresh laptop pairing if needed.')}}catch(error){startButton.disabled=false;stopButton.disabled=true;const reason=error?.name==='NotAllowedError'?'Camera permission was denied. Allow camera access in your browser and try again.':error?.name==='NotFoundError'?'No phone camera was found.':(error.message||'Could not start the phone camera.');setStatus(reason,true)}}
+    function sendFrame(){if(!stream||!socket||socket.readyState!==WebSocket.OPEN||busy)return;if(socket.bufferedAmount>120000){requestAnimationFrame(sendFrame);return}if(video.readyState<2||!video.videoWidth){requestAnimationFrame(sendFrame);return}const now=performance.now();if(now-lastSentAt<33){requestAnimationFrame(sendFrame);return}lastSentAt=now;const scale=Math.min(1,640/video.videoWidth,480/video.videoHeight),width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale));canvas.width=width;canvas.height=height;context.drawImage(video,0,0,width,height);busy=true;canvas.toBlob(blob=>{busy=false;if(blob&&socket?.readyState===WebSocket.OPEN)socket.send(blob);requestAnimationFrame(sendFrame)},'image/jpeg',0.72)}
+    startButton.addEventListener('click',connect);stopButton.addEventListener('click',stop);window.addEventListener('pagehide',()=>{if(socket)socket.close();if(stream)stream.getTracks().forEach(track=>track.stop());if(token)fetch('/api/phone-session/'+encodeURIComponent(token),{method:'DELETE',keepalive:true}).catch(()=>{})});
+  </script>
+</body>
+</html>

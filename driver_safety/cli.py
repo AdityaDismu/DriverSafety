@@ -52,12 +52,24 @@ def serve(
     host: Annotated[str, typer.Option("--host", help="Host address to bind the server")] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", help="Port number for the web dashboard")] = 8000,
     reload: Annotated[bool, typer.Option("--reload", help="Enable auto-reload on code changes")] = False,
+    ssl_certfile: Annotated[str | None, typer.Option("--ssl-certfile", help="TLS certificate for phone camera access")] = None,
+    ssl_keyfile: Annotated[str | None, typer.Option("--ssl-keyfile", help="TLS private key for phone camera access")] = None,
 ) -> None:
     """Launch the web dashboard for Live Camera Mode and Video Analysis Mode."""
     import uvicorn
 
-    console.print(f"[bold green]Starting AI Driver Safety Web Server at http://{host}:{port}[/bold green]")
-    uvicorn.run("driver_safety.server:app", host=host, port=port, reload=reload)
+    if bool(ssl_certfile) != bool(ssl_keyfile):
+        raise typer.BadParameter("Provide both --ssl-certfile and --ssl-keyfile for HTTPS.")
+    scheme = "https" if ssl_certfile else "http"
+    console.print(f"[bold green]Starting AI Driver Safety Web Server at {scheme}://{host}:{port}[/bold green]")
+    uvicorn.run(
+        "driver_safety.server:app",
+        host=host,
+        port=port,
+        reload=reload,
+        ssl_certfile=ssl_certfile,
+        ssl_keyfile=ssl_keyfile,
+    )
 
 
 @app.command()

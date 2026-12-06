@@ -4,10 +4,13 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from secrets import token_urlsafe
+from time import monotonic
 from urllib.parse import unquote
 from uuid import uuid4
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -18,6 +21,7 @@ from driver_safety.core.models import FramePacket, ProcessedFrame
 from driver_safety.io.overlay import draw_overlay
 from driver_safety.io.sources import WebcamFrameSource
 from driver_safety.runtime.runner import analyze_video
+from driver_safety.runtime.phone_camera import PhoneCameraSession
 from driver_safety.services.gemini_analyst import GeminiAnalysisError, analyze_session
 from driver_safety.vision.object_detector import BackgroundObjectDetector
 from driver_safety.vision.pipeline import DriverSafetyPipeline
@@ -37,6 +41,8 @@ CONFIG_PROFILES = {
 VIDEO_SUFFIXES = {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"}
 MAX_UPLOAD_BYTES = 1_000_000_000
 MAX_AI_ANALYSIS_BYTES = 1_500_000
+MAX_PHONE_FRAME_BYTES = 1_500_000
+PHONE_SESSION_TTL_SECONDS = 20 * 60
 
 app = FastAPI(title="AI Driver Safety")
 app.add_middleware(
@@ -48,6 +54,7 @@ app.add_middleware(
 )
 
 executor = ThreadPoolExecutor(max_workers=2)
+phone_sessions: dict[str, PhoneCameraSession] = {}
 app.mount("/runs", StaticFiles(directory=RUNS_ROOT), name="runs")
 app.mount("/audio", StaticFiles(directory=AUDIO_ROOT), name="audio")
 
@@ -84,6 +91,251 @@ async def home() -> FileResponse:
 @app.get("/analysis", response_class=FileResponse)
 async def analysis_page() -> FileResponse:
     return FileResponse(WEB_ROOT / "analysis.html", media_type="text/html")
+
+
+@app.get("/phone-camera", response_class=FileResponse)
+async def phone_camera_page() -> FileResponse:
+    return FileResponse(WEB_ROOT / "phone-camera.html", media_type="text/html")
+
+
+def _make_phone_session(token: str, profile: str) -> PhoneCameraSession:
+    config = _load_profile(profile)
+    _enable_phone_detection(config)
+    # Sample the asynchronous phone detector every two face-processing steps.
+    # Keeping this stride aligned avoids accidental extra delays from the face stride.
+    object_stride = max(1, config.vision.process_every_n_frames) * 2
+    pipeline = DriverSafetyPipeline(config, object_frame_stride=object_stride)
+    background_detector = BackgroundObjectDetector(pipeline.object_detector)
+    pipeline.object_detector = background_detector
+    return PhoneCameraSession(token, pipeline, background_detector)
+
+
+async def _close_phone_session(session: PhoneCameraSession) -> None:
+    for websocket in (session.sender, session.viewer):
+        if websocket is not None:
+            try:
+                await websocket.close(code=1000)
+            except RuntimeError:
+                pass
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(executor, session.close)
+
+
+def _phone_frame(session: PhoneCameraSession, encoded: bytes, timestamp: float, index: int):
+    with session.processing_lock:
+        return _process_phone_frame(session, encoded, timestamp, index)
+
+
+def _process_phone_frame(session: PhoneCameraSession, encoded: bytes, timestamp: float, index: int):
+    if len(encoded) > MAX_PHONE_FRAME_BYTES:
+        return None
+    frame = cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[1] > 1280 or frame.shape[0] > 960:
+        return None
+    packet = FramePacket(
+        frame=frame,
+        timestamp=timestamp,
+        frame_index=index,
+        source_id="phone-camera",
+        fps=30.0,
+    )
+    process_stride = max(1, session.pipeline.config.vision.process_every_n_frames)
+    if session.last_processed is None or index % process_stride == 0:
+        session.last_processed = session.pipeline.process_frame(packet)
+        processed_now = True
+    else:
+        session.last_processed.packet = packet
+        processed_now = False
+    annotated = draw_overlay(session.last_processed)
+    ok, buffer = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
+    if not ok:
+        return None
+    metadata = None
+    if processed_now:
+        result = session.last_processed
+        risk = result.risk_assessment
+        metadata = {
+            "state": result.state.value,
+            "risk_score": result.risk_score,
+            "signals": result.signals,
+            "events": [event.to_dict() for event in result.events],
+            "risk_indicator": {
+                "score": risk.score,
+                "level": risk.level,
+                "factors": risk.factors,
+                "timestamp": timestamp,
+            }
+            if risk is not None
+            else None,
+        }
+    return metadata, buffer.tobytes()
+
+
+@app.post("/api/phone-session")
+async def create_phone_session(request: Request, profile: str = "default") -> dict[str, str]:
+    if request.url.scheme != "https":
+        raise HTTPException(
+            status_code=400,
+            detail="Phone camera pairing requires opening AWAREX over HTTPS using the laptop's network address.",
+        )
+    host = request.url.netloc
+    if host.lower().startswith(("localhost", "127.0.0.1")):
+        raise HTTPException(
+            status_code=400,
+            detail="Open AWAREX on the laptop using its network IP address before creating the phone QR code.",
+        )
+    loop = asyncio.get_running_loop()
+    expired = [
+        key
+        for key, value in phone_sessions.items()
+        if monotonic() - value.created_at > PHONE_SESSION_TTL_SECONDS
+    ]
+    for key in expired:
+        old = phone_sessions.pop(key)
+        await _close_phone_session(old)
+    token = token_urlsafe(24)
+    try:
+        session = await loop.run_in_executor(executor, _make_phone_session, token, profile)
+    except (HTTPException, FileNotFoundError, RuntimeError) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        raise HTTPException(status_code=400, detail=detail) from exc
+    phone_sessions[token] = session
+    phone_url = f"{request.url.scheme}://{host}/phone-camera?token={token}"
+    try:
+        import qrcode
+    except ImportError as exc:
+        phone_sessions.pop(token, None)
+        await loop.run_in_executor(executor, session.close)
+        raise HTTPException(
+            status_code=503,
+            detail="QR support is missing. Reinstall the project with its web extra, then try again.",
+        ) from exc
+    code = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=1,
+        border=2,
+    )
+    code.add_data(phone_url)
+    code.make(fit=True)
+    matrix = code.get_matrix()
+    size = len(matrix)
+    path = " ".join(
+        f"M{x},{y}h1v1h-1z"
+        for y, row in enumerate(matrix)
+        for x, dark in enumerate(row)
+        if dark
+    )
+    qr_svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
+        f'shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/>'
+        f'<path d="{path}" fill="#203527"/></svg>'
+    )
+    return {"token": token, "phone_url": phone_url, "qr_svg": qr_svg}
+
+
+@app.delete("/api/phone-session/{token}")
+async def delete_phone_session(token: str) -> dict[str, str]:
+    session = phone_sessions.pop(token, None)
+    if session is not None:
+        await _close_phone_session(session)
+    return {"status": "closed"}
+
+
+@app.websocket("/ws/phone-camera/{token}")
+async def phone_camera_sender(websocket: WebSocket, token: str) -> None:
+    session = phone_sessions.get(token)
+    if session is None:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+    session.sender = websocket
+    loop = asyncio.get_running_loop()
+    await websocket.send_json({"ready": True})
+
+    # Keep socket reads independent from inference; one pending slot drops stale frames.
+    frame_queue: asyncio.Queue[tuple[bytes, float, int] | None] = asyncio.Queue(maxsize=1)
+
+    async def process_latest_frames() -> None:
+        while True:
+            item = await frame_queue.get()
+            if item is None:
+                return
+            encoded, timestamp, index = item
+            try:
+                result = await loop.run_in_executor(
+                    executor, _phone_frame, session, encoded, timestamp, index
+                )
+            except (cv2.error, RuntimeError, ValueError):
+                result = None
+            if result is None:
+                continue
+            metadata, image_bytes = result
+            if session.viewer_queue.full():
+                try:
+                    session.viewer_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            session.viewer_queue.put_nowait((metadata, image_bytes))
+
+    processor = asyncio.create_task(process_latest_frames())
+    try:
+        while True:
+            encoded = await websocket.receive_bytes()
+            if session.started_at is None:
+                session.started_at = monotonic()
+            timestamp = monotonic() - session.started_at
+            index = session.frame_index
+            session.frame_index += 1
+            if len(encoded) > MAX_PHONE_FRAME_BYTES:
+                continue
+            if frame_queue.full():
+                try:
+                    frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            frame_queue.put_nowait((encoded, timestamp, index))
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        if frame_queue.full():
+            try:
+                frame_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        frame_queue.put_nowait(None)
+        await processor
+        if session.sender is websocket:
+            session.sender = None
+        if session.viewer_queue.full():
+            try:
+                session.viewer_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        session.viewer_queue.put_nowait(({"phone_disconnected": True}, None))
+
+
+@app.websocket("/ws/phone-view/{token}")
+async def phone_camera_viewer(websocket: WebSocket, token: str) -> None:
+    session = phone_sessions.get(token)
+    if session is None:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+    session.viewer = websocket
+    try:
+        await websocket.send_json({"waiting": True})
+        while True:
+            metadata, image_bytes = await session.viewer_queue.get()
+            if metadata is not None:
+                await websocket.send_json(metadata)
+            if image_bytes is not None:
+                await websocket.send_bytes(image_bytes)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        if session.viewer is websocket:
+            session.viewer = None
 
 
 @app.post("/api/analyze")
