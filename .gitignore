@@ -1,0 +1,33 @@
+# Local environment files; keep the example template in version control.
+.env
+.env.*
+!.env.example
+
+# Python environments, caches, and build output.
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# JavaScript dependencies and generated project data.
+node_modules/
+data/
+models/
+runs/
+reports/
+*.log
+
+# Local credentials and private key material.
+.secrets/
+*.pem
+*.p12
+*.pfx
