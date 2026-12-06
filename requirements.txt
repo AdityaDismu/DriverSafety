@@ -1,2 +1,3 @@
-# Production runtime extras for the Vercel Python build. Keep dev/test tools out.
--e .[vision,onnx,web]
+# Runtime dependencies are declared directly in pyproject.toml so Vercel's
+# Python runtime installs the complete application stack.
+-e .

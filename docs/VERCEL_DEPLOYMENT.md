@@ -27,7 +27,7 @@ Phone pairing uses a free Upstash Redis REST database to share the session and l
 2. Create a free Upstash Redis database. Copy its **REST URL** and **REST token** from the database's Connect panel.
 3. In Vercel, choose **Add New → Project** and import the GitHub repository. Keep the project root at the repository root and choose the **Hobby** plan.
 4. In **Project Settings → Environment Variables**, add `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` with the values from Upstash. Add `GEMINI_API_KEY` only if you want optional Gemini reports. Do not put secrets in GitHub.
-5. Leave the detected FastAPI framework, install command, and build/output settings at their defaults. The repository pins Python 3.12 and declares the runtime extras in `requirements.txt`.
+5. Leave the detected FastAPI framework, install command, and build/output settings at their defaults. The repository pins Python 3.12 and declares all required runtime dependencies in `pyproject.toml`.
 6. Click **Deploy**. Vercel provides the public `https://<project-name>.vercel.app` address and HTTPS automatically; local mkcert files and Wi-Fi IP addresses are not used.
 7. After deployment, open the site, try a short compressed video, test the browser webcam, then pair a phone with the displayed QR code. Check the Vercel function logs if a detector fails to initialize. Keep a live presentation under five minutes or reconnect before the limit.
 

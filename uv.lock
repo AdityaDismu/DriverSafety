@@ -23,15 +23,23 @@ name = "ai-driver-safety"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "fastapi", version = "0.165.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "imageio" },
     { name = "jinja2" },
+    { name = "mediapipe" },
     { name = "numpy" },
+    { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "onnxruntime", version = "1.26.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "opencv-contrib-python-headless", marker = "sys_platform == 'linux'" },
     { name = "opencv-python", marker = "sys_platform != 'linux'" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "qrcode" },
     { name = "rich" },
     { name = "typer" },
+    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, extra = ["standard"], marker = "python_full_version < '3.11'" },
+    { name = "uvicorn", version = "0.55.0", source = { registry = "https://pypi.org/simple" }, extra = ["standard"], marker = "python_full_version >= '3.11'" },
 ]
 
 [package.optional-dependencies]
@@ -72,15 +80,18 @@ web = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fastapi", specifier = ">=0.110" },
     { name = "fastapi", marker = "extra == 'all'", specifier = ">=0.110" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.110" },
     { name = "imageio", specifier = ">=2.34" },
     { name = "jinja2", specifier = ">=3.1.4" },
+    { name = "mediapipe", specifier = ">=0.10.30" },
     { name = "mediapipe", marker = "extra == 'all'", specifier = ">=0.10.30" },
     { name = "mediapipe", marker = "extra == 'vision'", specifier = ">=0.10.30" },
     { name = "mypy", marker = "extra == 'all'", specifier = ">=1.10" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
     { name = "numpy", specifier = ">=1.24" },
+    { name = "onnxruntime", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'all'", specifier = ">=1.18" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.18" },
     { name = "opencv-contrib-python-headless", marker = "sys_platform == 'linux'", specifier = "==4.12.0.88" },
@@ -91,12 +102,14 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'all'", specifier = ">=5.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "qrcode", specifier = ">=8.0" },
     { name = "qrcode", marker = "extra == 'all'", specifier = ">=8.0" },
     { name = "qrcode", marker = "extra == 'web'", specifier = ">=8.0" },
     { name = "rich", specifier = ">=13.7" },
     { name = "ruff", marker = "extra == 'all'", specifier = ">=0.5" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
     { name = "typer", specifier = ">=0.12" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'all'", specifier = ">=0.29" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'web'", specifier = ">=0.29" },
 ]
