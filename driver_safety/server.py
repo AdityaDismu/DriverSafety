@@ -142,6 +142,11 @@ async def home() -> FileResponse:
     return FileResponse(WEB_ROOT / "index.html", media_type="text/html")
 
 
+@app.get("/demo-video", response_class=FileResponse)
+async def demo_video() -> FileResponse:
+    return FileResponse(WEB_ROOT / "assets" / "awarex-demo.mp4", media_type="video/mp4")
+
+
 @app.get("/analysis", response_class=FileResponse)
 async def analysis_page() -> FileResponse:
     return FileResponse(WEB_ROOT / "analysis.html", media_type="text/html")
