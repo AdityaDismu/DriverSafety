@@ -174,7 +174,7 @@ docs/                Setup notes, project guide, and README media
 legacy/              Archived/older implementation material
 ```
 
-Useful references: [Phone camera setup](docs/PHONE_CAMERA_SETUP.md) · [Driver safety guide](docs/DRIVER_SAFETY_JUDGE_GUIDE.md) · [Project configuration](pyproject.toml) · [Default settings](configs/default.yaml)
+Useful references: [Phone camera setup](docs/PHONE_CAMERA_SETUP.md) · [Vercel deployment notes](docs/VERCEL_DEPLOYMENT.md) · [Driver safety guide](docs/DRIVER_SAFETY_JUDGE_GUIDE.md) · [Project configuration](pyproject.toml) · [Default settings](configs/default.yaml)
 
 ## Notes and limitations
 

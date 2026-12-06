@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "includeFiles": [
+        "configs/**",
+        "driver_safety/web/**",
+        "driver_safety/assets/**",
+        "models/**"
+      ]
+    }
+  }
+}

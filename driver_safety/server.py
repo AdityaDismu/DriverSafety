@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from secrets import token_urlsafe
@@ -26,10 +27,16 @@ from driver_safety.services.gemini_analyst import GeminiAnalysisError, analyze_s
 from driver_safety.vision.object_detector import BackgroundObjectDetector
 from driver_safety.vision.pipeline import DriverSafetyPipeline
 
-PROJECT_ROOT = Path.cwd()
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 AUDIO_ROOT = Path(__file__).resolve().parent / "assets" / "audio"
-RUNS_ROOT = PROJECT_ROOT / "runs"
+RUNS_ROOT = (
+    Path(os.environ["AWAREX_RUNS_DIR"])
+    if os.environ.get("AWAREX_RUNS_DIR")
+    else Path("/tmp/awarex-runs")
+    if os.environ.get("VERCEL")
+    else PROJECT_ROOT / "runs"
+)
 RUNS_ROOT.mkdir(parents=True, exist_ok=True)
 
 CONFIG_PROFILES = {
@@ -71,7 +78,11 @@ def _load_profile(name: str) -> DriverSafetyConfig:
         config_path = CONFIG_PROFILES[name]
     except KeyError as exc:
         raise HTTPException(status_code=400, detail="Unknown configuration profile.") from exc
-    return load_config(config_path)
+    config = load_config(PROJECT_ROOT / config_path)
+    config.vision.face_landmarker_model = str(PROJECT_ROOT / config.vision.face_landmarker_model)
+    config.object_detector.model_path = str(PROJECT_ROOT / config.object_detector.model_path)
+    config.object_detector.labels_path = str(PROJECT_ROOT / config.object_detector.labels_path)
+    return config
 
 
 def _enable_phone_detection(config: DriverSafetyConfig) -> None:
@@ -79,8 +90,8 @@ def _enable_phone_detection(config: DriverSafetyConfig) -> None:
     config.object_detector.enabled = True
     if config.object_detector.provider == "none":
         config.object_detector.provider = "onnx"
-        config.object_detector.model_path = "models/yolo11s.onnx"
-        config.object_detector.labels_path = "models/driver-objects.labels"
+        config.object_detector.model_path = str(PROJECT_ROOT / "models/yolo11s.onnx")
+        config.object_detector.labels_path = str(PROJECT_ROOT / "models/driver-objects.labels")
 
 
 @app.get("/", response_class=FileResponse)
