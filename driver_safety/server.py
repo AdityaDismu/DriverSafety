@@ -437,11 +437,18 @@ async def _phone_camera_sender_vercel(websocket: WebSocket, token: str) -> None:
             if item is None:
                 return
             encoded, timestamp, index = item
+            # The hosted relay publishes one of every three phone frames. Drop
+            # the others before JPEG decode, inference bookkeeping, annotation,
+            # and re-encoding; doing that work and discarding the result wastes
+            # most of the function's CPU budget. Keep the same cadence so the
+            # selected indices still align with the pipeline's frame stride.
+            if index % 3:
+                continue
             try:
                 result = await loop.run_in_executor(
                     executor, _phone_frame, session, encoded, timestamp, index
                 )
-                if result is None or index % 3:
+                if result is None:
                     continue
                 metadata, image_bytes = result
                 frame_value = json.dumps(
