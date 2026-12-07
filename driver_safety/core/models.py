@@ -63,6 +63,7 @@ class ProcessedFrame:
     landmarks: list[tuple[float, float]] = field(default_factory=list)
     objects: list[dict[str, Any]] = field(default_factory=list)
     risk_assessment: RiskAssessment | None = None
+    monitoring: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -87,6 +88,7 @@ class SessionSummary:
     peak_driver_risk_score: int = 0
     peak_driver_risk_level: str = "LOW"
     peak_driver_risk_factors: list[dict[str, float | str]] = field(default_factory=list)
+    monitoring_timeline: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

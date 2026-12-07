@@ -222,6 +222,7 @@ def _process_phone_frame(session: PhoneCameraSession, encoded: bytes, timestamp:
             "state": result.state.value,
             "risk_score": result.risk_score,
             "signals": result.signals,
+            "monitoring": result.monitoring,
             "events": [event.to_dict() for event in result.events],
             "risk_indicator": {
                 "score": risk.score,
@@ -772,6 +773,7 @@ async def websocket_webcam(
                             "state": last_processed.state.value,
                             "risk_score": last_processed.risk_score,
                             "signals": last_processed.signals,
+                            "monitoring": last_processed.monitoring,
                             "events": [event.to_dict() for event in last_processed.events],
                             "risk_indicator": {
                                 "score": risk_assessment.score,

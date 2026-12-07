@@ -36,7 +36,9 @@ def analyze_video(
     processed_frames = 0
     last_timestamp = 0.0
     driver_risk_timeline: list[dict[str, Any]] = []
+    monitoring_timeline: list[dict[str, Any]] = []
     last_risk_sample_timestamp = float("-inf")
+    last_monitoring_sample_timestamp = float("-inf")
     peak_driver_risk_score = 0
     peak_driver_risk_level = "LOW"
     peak_driver_risk_factors: list[dict[str, float | str]] = []
@@ -51,6 +53,16 @@ def analyze_video(
             processed_frames += 1
             recorder.write_frame_score(packet.timestamp, processed.risk_score, processed.latency_ms)
             assessment = processed.risk_assessment
+            if packet.timestamp - last_monitoring_sample_timestamp >= 0.5:
+                monitoring_timeline.append(
+                    {"timestamp": round(packet.timestamp, 3), **processed.monitoring}
+                )
+                last_monitoring_sample_timestamp = packet.timestamp
+            elif monitoring_timeline:
+                monitoring_timeline[-1] = {
+                    "timestamp": round(packet.timestamp, 3),
+                    **processed.monitoring,
+                }
             if assessment is not None:
                 risk_point: dict[str, Any] = {
                     "timestamp": round(packet.timestamp, 3),
@@ -89,6 +101,7 @@ def analyze_video(
         peak_driver_risk_score=peak_driver_risk_score,
         peak_driver_risk_level=peak_driver_risk_level,
         peak_driver_risk_factors=peak_driver_risk_factors,
+        monitoring_timeline=monitoring_timeline,
     )
     artifacts = export_run_artifacts(output, events=recorder.events, summary=summary)
     if writer:

@@ -104,6 +104,7 @@ class RiskScorer:
         peak_driver_risk_score: int = 0,
         peak_driver_risk_level: str = "LOW",
         peak_driver_risk_factors: list[dict[str, float | str]] | None = None,
+        monitoring_timeline: list[dict[str, Any]] | None = None,
     ) -> SessionSummary:
         event_counts = Counter(event.signal for event in events)
         risk_timeline = [
@@ -134,6 +135,7 @@ class RiskScorer:
             peak_driver_risk_score=peak_driver_risk_score,
             peak_driver_risk_level=peak_driver_risk_level,
             peak_driver_risk_factors=peak_driver_risk_factors or [],
+            monitoring_timeline=monitoring_timeline or [],
         )
 
 

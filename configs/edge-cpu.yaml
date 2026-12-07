@@ -1,6 +1,6 @@
 thresholds:
   eye_aspect_ratio: 0.21
-  mouth_aspect_ratio: 0.52
+  mouth_aspect_ratio: 0.45
   head_offset: 0.12
   distracted_frames: 4
   missing_face_frames: 10

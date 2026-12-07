@@ -26,6 +26,9 @@ from driver_safety.vision.object_detector import (
     ObjectObservation,
     create_object_detector,
 )
+from driver_safety.vision.reliability import MonitoringReliabilityEngine
+
+EYE_GAZE_OFFSET_THRESHOLD = 0.22
 
 
 class DriverSafetyPipeline:
@@ -43,11 +46,11 @@ class DriverSafetyPipeline:
         self.smoother = SignalSmoother(window_size=5)
         self.scorer = RiskScorer(config.signal_weights or None)
         self.driver_risk_engine = DriverRiskEngine()
+        self.reliability_engine = MonitoringReliabilityEngine()
         self.alert_policy = AlertPolicy(config.runtime.alert_cooldown_seconds)
         self._closed_counter = 0
         self._yawn_counter = 0
         self._distracted_counter = 0
-        self._missing_face_counter = 0
         self._phone_counter = 0
         self._phone_hold_counter = 0
         self._last_phone: ObjectObservation | None = None
@@ -74,21 +77,14 @@ class DriverSafetyPipeline:
         face_observations = self.face_detector.detect(packet)
 
         if not face_observations:
-            self._missing_face_counter += 1
-            if self._missing_face_counter >= self.config.thresholds.missing_face_frames:
-                raw_signals["distracted"] = 1.0
-                events.append(
-                    self._event(
-                        packet,
-                        "distracted",
-                        DriverState.DISTRACTED,
-                        1.0,
-                        Severity.WARNING,
-                        "Distracted: driver attention not trackable",
-                    )
-                )
+            # A missing face means tracking is unavailable (for example, the
+            # lens is covered), not that the driver looked away. Clear cached
+            # facial samples so that they cannot keep the behaviour meters up.
+            self.smoother.reset("eyes_closed", "drowsy", "yawning", "distracted")
+            self._closed_counter = 0
+            self._yawn_counter = 0
+            self._distracted_counter = 0
         else:
-            self._missing_face_counter = 0
             observation = face_observations[0]
             face_bbox = observation.bbox
             landmarks = observation.all_points
@@ -155,6 +151,13 @@ class DriverSafetyPipeline:
         signals["phone_use"] = raw_signals["phone_use"]
         risk_score = self.scorer.score(signals)
         risk_assessment = self.driver_risk_engine.update(packet.timestamp, signals)
+        monitoring = self.reliability_engine.assess(
+            packet,
+            face_observations[0] if face_observations else None,
+            raw_signals,
+            phone_detector_enabled=self.object_detector.provider != "none",
+            phone_detection_confidence=best_phone.confidence if best_phone is not None else None,
+        )
         state = self.scorer.state_from_events(events, risk_score)
         latency_ms = (perf_counter() - started) * 1000
         return ProcessedFrame(
@@ -168,6 +171,7 @@ class DriverSafetyPipeline:
             landmarks=landmarks,
             objects=[obj.to_dict() for obj in display_objects],
             risk_assessment=risk_assessment,
+            monitoring=monitoring,
         )
 
     def _face_signals(
@@ -179,17 +183,23 @@ class DriverSafetyPipeline:
         right_ear = eye_aspect_ratio(landmarks["right_eye"])
         ear = (left_ear + right_ear) / 2.0
         mar = mouth_aspect_ratio(landmarks["mouth"])
-        head_offset = max(
-            head_yaw_offset(landmarks["pose"]),
+        yaw_offset = head_yaw_offset(landmarks["pose"])
+        gaze_offset = max(
             eye_gaze_offset(landmarks["left_eye"], landmarks.get("left_iris", [])),
             eye_gaze_offset(landmarks["right_eye"], landmarks.get("right_iris", [])),
         )
+        # Wide mouth opening often accompanies an upward glance during a yawn.
+        # Do not let a transient iris shift override the mouth-based fatigue cue;
+        # retain head-turn detection so real off-road orientation still counts.
+        yawn_expression = mar >= thresholds.mouth_aspect_ratio * 0.75
+        looking_away = yaw_offset > thresholds.head_offset or (
+            not yawn_expression and gaze_offset > EYE_GAZE_OFFSET_THRESHOLD
+        )
+        head_offset = max(yaw_offset, gaze_offset)
 
         self._closed_counter = self._closed_counter + 1 if ear < thresholds.eye_aspect_ratio else 0
         self._yawn_counter = self._yawn_counter + 1 if mar > thresholds.mouth_aspect_ratio else 0
-        self._distracted_counter = (
-            self._distracted_counter + 1 if head_offset > thresholds.head_offset else 0
-        )
+        self._distracted_counter = self._distracted_counter + 1 if looking_away else 0
 
         return {
             "eyes_closed": min(1.0, self._closed_counter / max(1, thresholds.eye_closed_frames)),
@@ -198,6 +208,8 @@ class DriverSafetyPipeline:
             "distracted": min(1.0, self._distracted_counter / max(1, thresholds.distracted_frames)),
             "phone_use": 0.0,
             "ear": round(ear, 4),
+            "ear_left": round(left_ear, 4),
+            "ear_right": round(right_ear, 4),
             "mar": round(mar, 4),
             "head_offset": round(head_offset, 4),
         }
@@ -258,7 +270,7 @@ class DriverSafetyPipeline:
                     DriverState.DISTRACTED,
                     signals["distracted"],
                     Severity.WARNING,
-                    "Head pose indicates driver is looking away",
+                    "Sustained head turn or eye gaze indicates driver is looking away",
                     bbox=bbox,
                     landmarks=landmarks,
                 )

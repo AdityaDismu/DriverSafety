@@ -31,3 +31,8 @@ class SignalSmoother:
 
     def update(self, signals: dict[str, float]) -> dict[str, float]:
         return {name: self._windows[name].add(value) for name, value in signals.items()}
+
+    def reset(self, *names: str) -> None:
+        """Clear stale samples when a measurement source becomes unavailable."""
+        for name in names:
+            self._windows.pop(name, None)

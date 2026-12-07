@@ -1,6 +1,6 @@
 thresholds:
   eye_aspect_ratio: 0.22
-  mouth_aspect_ratio: 0.50
+  mouth_aspect_ratio: 0.45
   head_offset: 0.12
   phone_confidence: 0.18
   phone_use_frames: 2
