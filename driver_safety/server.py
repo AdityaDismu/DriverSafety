@@ -225,6 +225,7 @@ def _process_phone_frame(session: PhoneCameraSession, encoded: bytes, timestamp:
         metadata = {
             "state": result.state.value,
             "risk_score": result.risk_score,
+            "latency_ms": result.latency_ms,
             "signals": result.signals,
             "monitoring": result.monitoring,
             "face_bbox": result.face_bbox,
