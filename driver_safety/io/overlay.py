@@ -130,7 +130,8 @@ def _draw_signal_bars(frame: Array, processed: ProcessedFrame, width: int, heigh
     def px(value: int) -> int:
         return max(1, int(round(value * scale)))
 
-    text_scale = min(1.4, max(0.8, width / 460.0))
+    compact = width < 380
+    text_scale = min(1.4, max(0.65 if compact else 0.8, width / (520.0 if compact else 460.0)))
     panel_x = max(0, width - px(238))
     start_x = panel_x + px(12)
     start_y = px(24)
@@ -148,8 +149,11 @@ def _draw_signal_bars(frame: Array, processed: ProcessedFrame, width: int, heigh
             px(1),
             cv2.LINE_AA,
         )
-        bar_x = start_x + px(100)
-        bar_width = px(68)
+        # Portrait phone frames can be only ~270px wide after hosted
+        # downscaling. Reserve enough room for the full label before drawing
+        # the bar, and reduce the bar width so the percentage stays in-frame.
+        bar_x = start_x + px(110 if compact else 100)
+        bar_width = px(56 if compact else 68)
         bar_height = px(13)
         cv2.rectangle(frame, (bar_x, y + px(3)), (bar_x + bar_width, y + px(3) + bar_height), (60, 66, 68), -1)
         cv2.rectangle(
@@ -162,7 +166,7 @@ def _draw_signal_bars(frame: Array, processed: ProcessedFrame, width: int, heigh
         cv2.putText(
             frame,
             f"{round(value * 100):d}%",
-            (bar_x + bar_width + px(7), y + px(18)),
+            (bar_x + bar_width + px(4 if compact else 7), y + px(18)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.39 * text_scale,
             (250, 252, 250),

@@ -128,6 +128,10 @@ def _phone_frame_key(token: str) -> str:
     return f"awarex:phone:{token}:frame"
 
 
+def _phone_signal_key(token: str, side: str) -> str:
+    return f"awarex:phone:{token}:signal:{side}"
+
+
 def _enable_phone_detection(config: DriverSafetyConfig) -> None:
     """Ensure every interface profile includes the bundled phone detector."""
     config.object_detector.enabled = True
@@ -223,6 +227,10 @@ def _process_phone_frame(session: PhoneCameraSession, encoded: bytes, timestamp:
             "risk_score": result.risk_score,
             "signals": result.signals,
             "monitoring": result.monitoring,
+            "face_bbox": result.face_bbox,
+            "landmarks": result.landmarks,
+            "objects": result.objects,
+            "frame_size": [result.packet.frame.shape[1], result.packet.frame.shape[0]],
             "events": [event.to_dict() for event in result.events],
             "risk_indicator": {
                 "score": risk.score,
@@ -323,12 +331,47 @@ async def create_phone_session(request: Request, profile: str = "default") -> di
 @app.delete("/api/phone-session/{token}")
 async def delete_phone_session(token: str) -> dict[str, str]:
     if _vercel_runtime() and _phone_store_configured():
-        await _redis_command("DEL", _phone_session_key(token), _phone_frame_key(token))
+        await _redis_command(
+            "DEL",
+            _phone_session_key(token),
+            _phone_frame_key(token),
+            _phone_signal_key(token, "offer"),
+            _phone_signal_key(token, "answer"),
+        )
         return {"status": "closed"}
     session = phone_sessions.pop(token, None)
     if session is not None:
         await _close_phone_session(session)
     return {"status": "closed"}
+
+
+@app.put("/api/phone-session/{token}/signal/{side}")
+async def set_phone_signal(token: str, side: str, request: Request) -> dict[str, str]:
+    if side not in {"offer", "answer"}:
+        raise HTTPException(status_code=400, detail="Unknown phone video signal.")
+    if not _vercel_runtime() or not _phone_store_configured():
+        raise HTTPException(status_code=404, detail="Hosted phone video signaling is unavailable.")
+    if not await _redis_command("GET", _phone_session_key(token)):
+        raise HTTPException(status_code=404, detail="Phone camera session expired.")
+    description = await request.json()
+    if not isinstance(description, dict) or description.get("type") != side or not isinstance(description.get("sdp"), str):
+        raise HTTPException(status_code=400, detail="Invalid WebRTC session description.")
+    await _redis_command(
+        "SET", _phone_signal_key(token, side), json.dumps(description), "EX", 120
+    )
+    return {"status": "ok"}
+
+
+@app.get("/api/phone-session/{token}/signal/{side}")
+async def get_phone_signal(token: str, side: str) -> dict[str, str] | None:
+    if side not in {"offer", "answer"}:
+        raise HTTPException(status_code=400, detail="Unknown phone video signal.")
+    if not _vercel_runtime() or not _phone_store_configured():
+        raise HTTPException(status_code=404, detail="Hosted phone video signaling is unavailable.")
+    if not await _redis_command("GET", _phone_session_key(token)):
+        raise HTTPException(status_code=404, detail="Phone camera session expired.")
+    raw = await _redis_command("GET", _phone_signal_key(token, side))
+    return json.loads(raw) if isinstance(raw, str) else None
 
 
 @app.websocket("/ws/phone-camera/{token}")
